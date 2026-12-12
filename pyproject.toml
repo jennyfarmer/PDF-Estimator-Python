@@ -34,6 +34,7 @@ dev = ["hypothesis", "pytest", "ruff"]
 
 [tool.scikit-build]
 cmake.build-type = "Release"
+sdist.exclude = ["examples", "wheelhouse"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
