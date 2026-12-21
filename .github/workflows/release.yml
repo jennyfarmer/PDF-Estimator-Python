@@ -166,14 +166,16 @@ jobs:
           SDIST_DIR="$RUNNER_TEMP/sdist-check"
           mkdir -p "$SDIST_DIR"
           tar -xzf dist/*.tar.gz -C "$SDIST_DIR" --strip-components=1
-          cd "$SDIST_DIR"
-          uv venv
-          uv pip install . pytest
+          # setup-uv activates a workspace venv (VIRTUAL_ENV), which uv pip
+          # prefers over ./.venv, so name the sdist venv explicitly everywhere.
+          SDIST_PY="$SDIST_DIR/.venv/bin/python"
+          uv venv "$SDIST_DIR/.venv"
+          uv pip install --python "$SDIST_PY" "$SDIST_DIR" pytest
           # Run outside the extracted tree so imports load the installed package.
           cd "$RUNNER_TEMP"
-          "$SDIST_DIR/.venv/bin/python" -m pytest -q "$SDIST_DIR/tests/test_packaging.py"
-          uv pip install --python "$SDIST_DIR/.venv/bin/python" matplotlib
-          "$SDIST_DIR/.venv/bin/python" -m pytest -q "$SDIST_DIR/tests"
+          "$SDIST_PY" -m pytest -q "$SDIST_DIR/tests/test_packaging.py"
+          uv pip install --python "$SDIST_PY" matplotlib
+          "$SDIST_PY" -m pytest -q "$SDIST_DIR/tests"
 
       - uses: actions/upload-artifact@v4
         with:
