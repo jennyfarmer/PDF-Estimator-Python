@@ -7,16 +7,21 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.ruff_cache/
 
 # Virtual environments
 venv/
 .venv/
+.venv-nompl/
 
 # Build artifacts
 build/
 dist/
+wheelhouse/
+_skbuild/
 *.so
 *.pyd
+CMakeCache.txt
 
 # Local archives
 *.zip

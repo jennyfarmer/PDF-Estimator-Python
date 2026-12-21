@@ -22,8 +22,19 @@ for one-dimensional, two-dimensional, and higher-dimensional datasets.
 ## Installation
 
 ```bash
-pip install pdf_estimator
+pip install pdf-estimator
 ```
+
+Binary wheels are published for Linux, macOS, and Windows on CPython 3.12
+and 3.13, so a C++ toolchain is not required for those platforms.
+
+Plotting (`plot`, `pairplot`, `pairplot_integrate`) needs matplotlib, which is
+an optional dependency:
+
+```bash
+pip install 'pdf-estimator[plot]'
+```
+
 ## API Overview
 
 | Method or attribute        | Purpose                                                         |
@@ -168,12 +179,25 @@ Farmer, J. & Jacobs, D. (2019). High throughput nonparametric probability densit
 ## Development
 
 ```bash
-uv sync --extra dev   # install dev dependencies
-uv run pytest tests/test_basic.py   # fast tests
-uv run pytest                       # all tests (slow — includes property-based)
-uv run ruff check .                 # lint
-uv run ruff format .                # format
+uv sync --extra dev          # install dev dependencies
+uv run pytest                # run the test suite
+uv run --extra dev ruff check .   # lint
+uv run --extra dev ruff format .  # format
 ```
+
+### Releasing
+
+1. Set `[project] version` in `pyproject.toml`, update `CHANGELOG.md`, and
+   replace `unreleased` with the release date.
+2. Merge that commit to `main`.
+3. Tag the release commit as `vX.Y.Z`, matching the project version.
+4. Push the tag. The release workflow builds wheels and publishes to PyPI
+   with `PYPI_API_TOKEN`.
+
+To rehearse on TestPyPI, run the Release workflow manually from `main` and
+enable **Publish the built artifacts to TestPyPI**. That upload uses
+`TEST_PYPI_API_TOKEN`. The workflow refuses to publish unless the commit is
+on `main` and the release tests pass.
 
 ## License
 

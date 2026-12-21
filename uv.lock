@@ -360,29 +360,33 @@ wheels = [
 
 [[package]]
 name = "pdf-estimator"
-version = "1.0.0"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "matplotlib" },
     { name = "numpy" },
     { name = "scipy" },
 ]
 
 [package.optional-dependencies]
 dev = [
+    { name = "matplotlib" },
     { name = "pytest" },
     { name = "ruff" },
+]
+plot = [
+    { name = "matplotlib" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "matplotlib" },
-    { name = "numpy" },
+    { name = "matplotlib", marker = "extra == 'dev'", specifier = ">=3.9" },
+    { name = "matplotlib", marker = "extra == 'plot'", specifier = ">=3.9" },
+    { name = "numpy", specifier = ">=2.0" },
     { name = "pytest", marker = "extra == 'dev'" },
     { name = "ruff", marker = "extra == 'dev'" },
-    { name = "scipy" },
+    { name = "scipy", specifier = ">=1.13" },
 ]
-provides-extras = ["dev"]
+provides-extras = ["plot", "dev"]
 
 [[package]]
 name = "pillow"

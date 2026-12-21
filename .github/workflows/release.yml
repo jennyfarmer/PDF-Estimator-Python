@@ -1,0 +1,248 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish_testpypi:
+        description: "Publish the built artifacts to TestPyPI"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check_version:
+    name: Release commit is on main
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require the commit to be on main
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Release commit $GITHUB_SHA is not on origin/main"
+            exit 1
+          fi
+          echo "ok: $GITHUB_SHA is on origin/main"
+
+      - name: Compare tag against [project] version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import tomllib
+
+          with open("pyproject.toml", "rb") as fh:
+              declared = tomllib.load(fh)["project"]["version"]
+
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          if tag != declared:
+              sys.exit(
+                  f"Tag {tag!r} does not match pyproject version {declared!r}. "
+                  "Delete the tag, fix the version, and retag."
+              )
+          print(f"ok: tag and pyproject agree on {declared}")
+          PY
+
+      - name: Require manual runs to use main
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Manual release runs must use main, not $GITHUB_REF"
+            exit 1
+          fi
+          echo "ok: manual run is on main"
+
+  preflight_tests:
+    name: Release tests
+    needs: [check_version]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.13"
+
+      - name: Lint with the locked ruff
+        run: |
+          RUFF="$(uv export --frozen --extra dev --no-hashes --no-emit-project | grep '^ruff==' || true)"
+          if [ -z "$RUFF" ]; then
+            echo "::error::Could not find a pinned ruff version in uv.lock"
+            exit 1
+          fi
+          uvx "$RUFF" check .
+
+      - name: Install package and dev dependencies
+        run: uv sync --extra dev
+
+      - name: Run test suite
+        run: uv run pytest
+
+      - name: Build wheel
+        run: uv build --wheel
+
+      - name: Install the wheel without matplotlib
+        run: |
+          uv venv .venv-nompl
+          uv pip install --python .venv-nompl/bin/python dist/*.whl pytest
+
+      - name: Confirm matplotlib is absent
+        run: |
+          .venv-nompl/bin/python - <<'PY'
+          import importlib.util
+          import sys
+
+          if importlib.util.find_spec("matplotlib") is not None:
+              sys.exit("matplotlib is installed; the optional-extra path would be skipped")
+          print("ok: matplotlib is not installed")
+          PY
+
+      - name: Run packaging tests without matplotlib
+        run: |
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/.venv-nompl/bin/python" -m pytest "$GITHUB_WORKSPACE/tests/test_packaging.py"
+
+  build_wheels:
+    name: Wheels (${{ matrix.label }})
+    needs: [check_version, preflight_tests]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: linux-x86_64, runner: ubuntu-24.04}
+          - {label: linux-aarch64, runner: ubuntu-24.04-arm}
+          - {label: macos-arm64, runner: macos-15}
+          - {label: macos-x86_64, runner: macos-15-intel}
+          - {label: windows-amd64, runner: windows-2025}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build and test wheels
+        uses: pypa/cibuildwheel@v4.4.0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-wheels-${{ matrix.label }}
+          path: ./wheelhouse/*.whl
+          if-no-files-found: error
+
+  build_sdist:
+    name: Source distribution
+    needs: [check_version, preflight_tests]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build sdist
+        run: uv build --sdist
+
+      - name: Build and test the package from the sdist alone
+        run: |
+          SDIST_DIR="$RUNNER_TEMP/sdist-check"
+          mkdir -p "$SDIST_DIR"
+          tar -xzf dist/*.tar.gz -C "$SDIST_DIR" --strip-components=1
+          cd "$SDIST_DIR"
+          uv venv
+          uv pip install . pytest
+          # Run outside the extracted tree so imports load the installed package.
+          cd "$RUNNER_TEMP"
+          "$SDIST_DIR/.venv/bin/python" -m pytest -q "$SDIST_DIR/tests/test_packaging.py"
+          uv pip install --python "$SDIST_DIR/.venv/bin/python" matplotlib
+          "$SDIST_DIR/.venv/bin/python" -m pytest -q "$SDIST_DIR/tests"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-sdist
+          path: ./dist/*.tar.gz
+          if-no-files-found: error
+
+  check_metadata:
+    name: Check distribution metadata
+    needs: [build_wheels, build_sdist]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: twine check
+        run: pipx run twine check --strict dist/*
+
+      - name: Summarise artifacts
+        run: |
+          ls -l dist
+          echo "wheels: $(ls dist/*.whl | wc -l), sdists: $(ls dist/*.tar.gz | wc -l)"
+          if ls dist/*linux_x86_64.whl dist/*linux_aarch64.whl 2>/dev/null | grep -q .; then
+            echo "::error::Found unrepaired linux_* wheels; auditwheel did not run"
+            exit 1
+          fi
+          if ls dist/*-cp3*t-*.whl 2>/dev/null | grep -q .; then
+            echo "::error::Found free-threaded wheels, which are not supported yet"
+            exit 1
+          fi
+
+  publish_testpypi:
+    name: Publish to TestPyPI
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_testpypi && github.ref == 'refs/heads/main'
+    needs: [check_metadata]
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/pdf-estimator
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          password: ${{ secrets.TEST_PYPI_API_TOKEN }}
+          repository-url: https://test.pypi.org/legacy/
+
+  publish_pypi:
+    name: Publish to PyPI
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check_metadata]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/pdf-estimator
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
