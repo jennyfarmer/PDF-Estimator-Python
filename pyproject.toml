@@ -1,40 +1,103 @@
 [build-system]
-requires = ["scikit-build-core>=0.9", "pybind11>=2.11"]
+requires = ["scikit-build-core>=0.11", "pybind11>=2.11"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "pdf_estimator"
-version = "1.0.0"
+name = "pdf-estimator"
+version = "0.1.0"
 description = "Python wrapper for the PDF-Estimator C++ library (Farmer & Jacobs 2019)"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE.txt"]
 requires-python = ">=3.12"
-dependencies = ["numpy", "scipy", "matplotlib"]
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.13",
+]
 authors = [
     {name = "Jenny Farmer"},
     {name = "Andrew Nashed"},
     {name = "Donald Jacobs"}
 ]
+keywords = [
+    "density-estimation",
+    "probability-density",
+    "nonparametric",
+    "maximum-entropy",
+    "statistics",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: Implementation :: CPython",
 ]
 
 [project.urls]
 Homepage = "https://github.com/jennyfarmer/PDF-Estimator-Python"
 Repository = "https://github.com/jennyfarmer/PDF-Estimator-Python"
+Issues = "https://github.com/jennyfarmer/PDF-Estimator-Python/issues"
+Changelog = "https://github.com/jennyfarmer/PDF-Estimator-Python/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+plot = ["matplotlib>=3.9"]
+dev = ["pytest", "ruff", "matplotlib>=3.9"]
 
 [tool.scikit-build]
 cmake.build-type = "Release"
-sdist.exclude = ["examples", "wheelhouse"]
+wheel.packages = ["pdf_estimator"]
+sdist.exclude = [
+    ".github",
+    ".gitignore",
+    ".gitattributes",
+    ".venv",
+    "build",
+    "dist",
+    "examples",
+    "uv.lock",
+    "wheelhouse",
+    "**/__pycache__",
+    "**/.pytest_cache",
+    "**/.ruff_cache",
+    "*.whl",
+]
+
+[tool.cibuildwheel]
+build = ["cp312-*", "cp313-*"]
+skip = ["cp3*t-*", "pp*", "*_i686", "*-win32"]
+build-verbosity = 1
+test-requires = ["pytest"]
+# First prove the optional plot extra: packaging tests must run before
+# matplotlib is installed. Then install matplotlib and run the full suite.
+test-command = 'pytest -q {project}/tests/test_packaging.py && python -m pip install "matplotlib>=3.9" && pytest -q {project}/tests'
+
+[tool.cibuildwheel.linux]
+archs = ["auto64"]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+
+[tool.cibuildwheel.macos]
+archs = ["auto64"]
+
+[tool.cibuildwheel.windows]
+archs = ["AMD64"]
+
+[[tool.cibuildwheel.overrides]]
+select = "*-macosx_x86_64"
+environment = { MACOSX_DEPLOYMENT_TARGET = "10.13" }
+
+[[tool.cibuildwheel.overrides]]
+select = "*-macosx_arm64"
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

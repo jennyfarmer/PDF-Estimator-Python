@@ -5,7 +5,33 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.13"
+
+      - name: Lint
+        # Run the ruff version pinned in uv.lock without installing the
+        # project, so lint does not compile the C++ extension.
+        run: |
+          RUFF="$(uv export --frozen --extra dev --no-hashes --no-emit-project | grep '^ruff==' || true)"
+          if [ -z "$RUFF" ]; then
+            echo "::error::Could not find a pinned ruff version in uv.lock"
+            exit 1
+          fi
+          uvx "$RUFF" check .
+
   build-and-test:
     strategy:
       fail-fast: false
@@ -17,6 +43,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -25,16 +53,67 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Build package
+        # Smoke check only. These wheels are not manylinux-repaired and must
+        # never be published; release.yml builds the real ones.
         run: uv build
 
       - name: Install package and dev dependencies
         run: uv sync --extra dev
 
-      - name: Run fast test suite
-        run: uv run pytest tests/test_basic.py
+      - name: Run test suite
+        run: uv run pytest
 
-      - name: Upload built wheel
-        uses: actions/upload-artifact@v4
+  test-without-matplotlib:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: wheel-${{ matrix.os }}-py${{ matrix.python-version }}
-          path: dist/*.whl
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.13"
+
+      - name: Build package
+        run: uv build --wheel
+
+      - name: Install the wheel without matplotlib
+        run: |
+          uv venv .venv-nompl
+          uv pip install --python .venv-nompl/bin/python dist/*.whl pytest
+
+      - name: Confirm matplotlib is absent
+        run: |
+          .venv-nompl/bin/python - <<'PY'
+          import importlib.util
+          import sys
+
+          if importlib.util.find_spec("matplotlib") is not None:
+              sys.exit("matplotlib is installed; the optional-extra path would be skipped")
+          print("ok: matplotlib is not installed")
+          PY
+
+      - name: Run packaging tests without matplotlib
+        # Run outside the source tree so `import pdf_estimator` loads the
+        # installed wheel rather than the local package directory.
+        run: |
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/.venv-nompl/bin/python" -m pytest "$GITHUB_WORKSPACE/tests/test_packaging.py"
+
+  # Single status check for branch protection. Require "All checks passed" on
+  # main instead of each matrix job, so adding or renaming jobs does not
+  # silently drop them from the required set.
+  all-checks:
+    name: All checks passed
+    if: always()
+    needs: [lint, build-and-test, test-without-matplotlib]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every required job succeeded
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: |
+          echo "::error::One or more required jobs did not succeed"
+          exit 1
+      - run: echo "All required jobs succeeded"
